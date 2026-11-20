@@ -133,6 +133,12 @@ def idtf_imf(account, password, options):
             # 尝试检测账号输入框，如果不存在则认为网站在维护中
             try:
                 # 设置较短的隐式等待时间，避免长时间等待
+                try:
+                    WebDriverWait(driver, 20).until(
+                        EC.presence_of_element_located((By.TAG_NAME, 'input'))
+                    )
+                except TimeoutException:
+                    pass
                 driver.implicitly_wait(3)
                 # 尝试查找账号输入框
                 username_input_exists = driver.find_elements(By.CSS_SELECTOR, 'input[placeholder="请输入账号"]')
@@ -413,10 +419,19 @@ def handle_captcha_modal(driver):
 def date_if(prefer_sit, driver):
     full_day_times = ["08:00", "09:00", "10:00", "11:00", "12:00", "13:00", "14:00", "15:00", "16:00", "17:00", "18:00",
                       "19:00", "20:00", "21:00"]
-    # 检查是否出现 reserve-box div
-    WebDriverWait(driver, 1).until(
-        EC.presence_of_element_located((By.CLASS_NAME, "reserve-box"))
-    )
+    # 检查是否出现 reserve-box div（给弹窗留足加载时间，最多等 10 秒）
+    try:
+        WebDriverWait(driver, 10).until(
+            EC.presence_of_element_located((By.CLASS_NAME, "reserve-box"))
+        )
+    except TimeoutException:
+        print(f"座位{prefer_sit}详情弹窗未出现，可能已被预约")
+        try:
+            _cb = driver.find_element(By.CLASS_NAME, "close-icon")
+            _cb.click()
+        except Exception:
+            pass
+        return None, 3, driver
     # 如果找到了reserve-box，检查是否全天可预约
     times_roll = driver.find_elements(By.CLASS_NAME, "times-roll")
     if times_roll and len(times_roll) > 0:
@@ -499,9 +514,10 @@ def choose_it(driver, sit_avilable, idx, reading_room, day_type, max_attempts=50
                         (By.XPATH, '//div[contains(@class, "seat-name") and text()="{}"]'.format(sit_avilable))
                     )
                 )
-                sit_elem.click()
+                driver.execute_script("arguments[0].click();", sit_elem)
             except Exception as e:
                 print("点击座位失败:", e)
+                return False
         try:
             # 检查位置是否还可约全天
             if (day_type == 3) and (idx == 0):
@@ -509,11 +525,12 @@ def choose_it(driver, sit_avilable, idx, reading_room, day_type, max_attempts=50
                 if sit_avilable == None:
                     return False
             # 选择开始时间
-            WebDriverWait(driver, 10).until(
-                EC.element_to_be_clickable((
+            _start_label = WebDriverWait(driver, 15).until(
+                EC.presence_of_element_located((
                     By.XPATH, '(//div[@class="times-roll"])[1]//label[normalize-space(text())="{}"]'.format(start_time)
                 ))
-            ).click()
+            )
+            driver.execute_script("arguments[0].click();", _start_label)
             print(f"选择开始时间为{start_time}")
 
             # 等待页面响应
@@ -529,16 +546,16 @@ def choose_it(driver, sit_avilable, idx, reading_room, day_type, max_attempts=50
                 for label in labels:
                     if label.text.strip() == end_time:
                         end_time_found = True
-                        label.click()
+                        driver.execute_script("arguments[0].click();", label)
                         print(f"选择结束时间为{end_time}")
 
                         # 点击提交按钮
                         submit_button = WebDriverWait(driver, 10).until(
-                            EC.element_to_be_clickable((By.CSS_SELECTOR, ".el-button.submit-btn.el-button--default"))
+                            EC.presence_of_element_located((By.CSS_SELECTOR, ".el-button.submit-btn.el-button--default"))
                         )
                         #
                         wait_until_630()
-                        submit_button.click()
+                        driver.execute_script("arguments[0].click();", submit_button)
                         try:
                             WebDriverWait(driver, 3).until(
                                 EC.presence_of_element_located((By.CSS_SELECTOR, "img.captcha-text"))
@@ -709,15 +726,8 @@ def choose_it(driver, sit_avilable, idx, reading_room, day_type, max_attempts=50
                 time.sleep(3)  # 等待页面刷新完成'''
 
         except Exception as e:
-            print(f"尝试过程中出错: {str(e)}")
-            if attempt < max_attempts:
-                print("发生错误，刷新页面重试...")
-                try:
-                    driver.refresh()
-                    time.sleep(3)  # 等待页面刷新完成
-                except:
-                    print("刷新页面失败")
-                    break
+            print(f"尝试过程中出错: {str(e)}，交给随机选座重试")
+            return False
 
     print(f"已尝试{max_attempts}次，预约失败")
     return False
@@ -796,7 +806,7 @@ def date_whether(seat_dict, driver):
     for i in shuffled_keys:
         try:
             selected_div = seat_dict[i]  # 根据座位名称找到对应的 div
-            selected_div.click()
+            driver.execute_script("arguments[0].click();", selected_div)
             time.sleep(0.2)
             # 用非阻塞方式检查是否弹出预约框
             reserve_box = driver.find_elements(By.CLASS_NAME, "reserve-box")
@@ -819,21 +829,21 @@ def date_whether(seat_dict, driver):
                 # 关闭弹窗
                 close_button = driver.find_elements(By.CLASS_NAME, "close-icon")
                 if close_button:
-                    close_button[0].click()
+                    driver.execute_script("arguments[0].click();", close_button[0])
 
             else:
                 print(f"座位{i}无预约时间段")
                 # 尝试关闭任何可能的弹窗
                 close_button = driver.find_elements(By.CLASS_NAME, "close-icon")
                 if close_button:
-                    close_button[0].click()
+                    driver.execute_script("arguments[0].click();", close_button[0])
 
         except Exception as e:
             print(f"处理座位{i}时出现错误: {str(e)}")
             try:
                 close_button = driver.find_elements(By.CLASS_NAME, "close-icon")
                 if close_button:
-                    close_button[0].click()
+                    driver.execute_script("arguments[0].click();", close_button[0])
             except:
                 pass
 
@@ -843,7 +853,7 @@ def date_whether(seat_dict, driver):
         for i in shuffled_keys:
             try:
                 selected_div = seat_dict[i]
-                selected_div.click()
+                driver.execute_script("arguments[0].click();", selected_div)
 
                 # 点击后稍微等一下，给页面一点反应时间
                 time.sleep(0.2)  # 可调小一点，如 0.1-0.3 秒之间
@@ -870,20 +880,20 @@ def date_whether(seat_dict, driver):
                     # 关闭弹窗继续
                     close_button = driver.find_elements(By.CLASS_NAME, "close-icon")
                     if close_button:
-                        close_button[0].click()
+                        driver.execute_script("arguments[0].click();", close_button[0])
 
                 else:
                     print(f"座位{i}无预约时间段")
                     close_button = driver.find_elements(By.CLASS_NAME, "close-icon")
                     if close_button:
-                        close_button[0].click()
+                        driver.execute_script("arguments[0].click();", close_button[0])
 
             except Exception as e:
                 print(f"处理座位{i}时出现错误: {str(e)}")
                 try:
                     close_button = driver.find_elements(By.CLASS_NAME, "close-icon")
                     if close_button:
-                        close_button[0].click()
+                        driver.execute_script("arguments[0].click();", close_button[0])
                 except:
                     pass
     wait = WebDriverWait(driver, 10)
@@ -946,6 +956,7 @@ def prefer_whether(account, password, prefer_sit, reading_room, options):
             driver.quit()
             return None, None, None
     # 确认自习室
+    wait_until_630()  # wait for 06:30 booking window before reading the seat grid
     room_xpath = f'//*[contains(@class, "room-name") and contains(text(), "{reading_room}")]'
     element = WebDriverWait(driver, 10).until(
         EC.presence_of_element_located((By.XPATH, room_xpath))
@@ -963,7 +974,7 @@ def prefer_whether(account, password, prefer_sit, reading_room, options):
             EC.presence_of_element_located(
                 (By.XPATH, '//div[contains(@class, "seat-name") and text()="{}"]'.format(prefer_sit)))
         )
-        selected_div.click()
+        driver.execute_script("arguments[0].click();", selected_div)
         try:
             # 检查是否出现 reserve-box div
             WebDriverWait(driver, 1).until(
@@ -1048,7 +1059,7 @@ def perform_operations(driver, sit_avilable, idx, reading_room, day_type, accoun
             EC.presence_of_element_located(
                 (By.XPATH, '//div[contains(@class, "seat-name") and text()="{}"]'.format(sit_avilable)))
         )
-        sit_elem.click()
+        driver.execute_script("arguments[0].click();", sit_elem)
     get_it = choose_it(driver, sit_avilable, idx, reading_room, day_type)
     if get_it == False:
         print(f'{reading_room}的{sit_avilable}号位置被抢了,重新开始随机预约...')
@@ -1183,6 +1194,7 @@ def main():
             options = ChromeOptions()
             options.use_chromium = True
             options.add_argument('--disable-blink-features=AutomationControlled')
+            options.add_argument('--disable-features=HttpsUpgrades,HttpsFirstModeV2,HttpsFirstBalancedModeAutoEnable')
             options.add_argument('--disable-extensions')
             options.add_argument('--disable-plugins')
             options.add_argument('--disable-images')  # 禁用图片加载，提高速度
