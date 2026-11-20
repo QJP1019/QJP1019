@@ -1,22 +1,26 @@
 name: Run Script Daily at 6:00 seat_v6
+
 on:
   schedule:
-    # 北京时间 6:00 = UTC 时间 22:00（前一天）
-    - cron: '30 19 * * *'
+    # 兜底：北京时间 06:20（UTC 前一天 22:20）。主力由手机每天 05:50 触发。
+    - cron: '20 22 * * *'
   workflow_dispatch:
+  repository_dispatch:
+    types: [seat-run]
+
 jobs:
   run-script:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       matrix:
         script: [script1.py, script2.py]
       fail-fast: false
     steps:
       - name: Checkout code
-        uses: actions/checkout@v3
+        uses: actions/checkout@v5
 
       - name: Set up Python 3.9
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@v5
         with:
           python-version: '3.9'
 
@@ -48,16 +52,35 @@ jobs:
           DISPLAY: :99
         run: |
           mkdir -p screenshots
+          set +e
           timeout 50m python ${{ matrix.script }} 2>&1 | tee output.log
+          rc=${PIPESTATUS[0]}
+          echo "PY_EXIT=$rc" >> "$GITHUB_ENV"
+          echo "python exit code: $rc"
+          exit 0
 
-      - name: Encode full log for email (skip first 5 lines)
+      - name: Encode full log for email
         id: encode_log
+        if: always()
         run: |
-          echo "LOG_FULL<<EOF" >> $GITHUB_ENV
-          tail -n +6 output.log >> $GITHUB_ENV
-          echo "EOF" >> $GITHUB_ENV
+          {
+            echo "LOG_FULL<<EOF"
+            echo "== 关键事件 =="
+            grep -E "预约成功|已有[0-9]+个有效预约|可能预约失败|验证码通过|未找到目标字|找到全天可预约座位" output.log | tail -n 20 || true
+            echo ""
+            echo "== 日志末尾（最后 200 行）=="
+            tail -n 200 output.log || true
+            echo "EOF"
+          } >> "$GITHUB_ENV"
+
+      - name: Ensure screenshot attachment exists
+        if: always()
+        run: |
+          mkdir -p screenshots
+          ls screenshots/*.png >/dev/null 2>&1 || printf '\x89PNG\r\n\x1a\n' > screenshots/no_screenshot.png
 
       - name: Send email with full log content
+        if: always()
         uses: dawidd6/action-send-mail@v3
         with:
           server_address: smtp.qq.com
@@ -70,5 +93,5 @@ jobs:
           from: ${{ secrets.EMAIL_USERNAME }}
           body: ${{ env.LOG_FULL }}
           attachments: |
-            screenshots/screenshot_*.png
-            screenshots/captcha_click_*.png
+            output.log
+            screenshots/*.png
